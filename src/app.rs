@@ -346,7 +346,7 @@ impl Signal {
 
     fn selection(&mut self, ui: &mut Ui) {
         let t = self.shell.t;
-        kit::panel(ui, t, |ui| {
+        ui.scope(|ui| {
             ui.horizontal(|ui| {
                 ui.label(kit::section("1   Screen region"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -388,8 +388,8 @@ impl Signal {
     fn rules(&mut self, ui: &mut Ui) {
         let t = self.shell.t;
         let o = &mut self.options;
-        kit::panel(ui, t, |ui| {
-            ui.label(kit::section("2   Alert when"));
+        ui.scope(|ui| {
+            ui.horizontal(|ui| ui.label(kit::section("2   Alert when")));
             ComboBox::from_id_salt("mode")
                 .width(ui.available_width())
                 .selected_text(o.mode.label())
@@ -483,8 +483,8 @@ impl Signal {
     fn pacing(&mut self, ui: &mut Ui) {
         let t = self.shell.t;
         let o = &mut self.options;
-        kit::panel(ui, t, |ui| {
-            ui.label(kit::section("3   Timing & alerts"));
+        ui.scope(|ui| {
+            ui.horizontal(|ui| ui.label(kit::section("3   Timing & alerts")));
             ui.horizontal_wrapped(|ui| {
                 ui.label("Every");
                 ui.add(DragValue::new(&mut o.interval).range(1..=300).suffix(" s"));
@@ -510,8 +510,8 @@ impl Signal {
 
     fn live(&mut self, ui: &mut Ui) {
         let t = self.shell.t;
-        kit::panel(ui, t, |ui| {
-            ui.label(kit::section("Latest reading"));
+        ui.scope(|ui| {
+            ui.horizontal(|ui| ui.label(kit::section("Latest reading")));
             let Some((sample, texture)) = &self.preview else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(15.);
@@ -665,12 +665,12 @@ impl eframe::App for Signal {
                 .show(ui, |ui| match self.page {
                     0 => {
                         let editable = self.watch.is_none() && self.picker.is_none();
-                        ui.columns(2, |columns| {
-                            columns[0].add_enabled_ui(editable, |ui| {
-                                self.selection(ui);
-                                self.rules(ui);
-                            });
-                            self.live(&mut columns[1]);
+                        kit::card_row(ui, t, 2, |columns| {
+                            columns[0].add_enabled_ui(editable, |ui| self.selection(ui));
+                            self.live(columns[1]);
+                        });
+                        kit::card_row(ui, t, 2, |columns| {
+                            columns[0].add_enabled_ui(editable, |ui| self.rules(ui));
                             columns[1].add_enabled_ui(editable, |ui| self.pacing(ui));
                         });
                         if let Some(alert) = self.history.front()
@@ -719,5 +719,67 @@ impl eframe::App for Signal {
             self.forget = false;
         }
         self.shell.finish(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn card_rows_remeasure_in_one_pass_and_leave_unused_cells_empty() {
+        let ctx = Context::default();
+        let t = kit::Palette::new(false, "Signal");
+        for (width, tall) in [(856., 0), (712., 1), (856., 1)] {
+            let mut visits = 0;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 720.))),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    kit::card_row(ui, t, 2, |cells| {
+                        for (i, cell) in cells.iter_mut().enumerate() {
+                            visits += 1;
+                            cell.add_enabled_ui(i == 1, |ui| {
+                                ui.label("Watch");
+                                if i == tall {
+                                    ui.add(
+                                        Label::new("A longer reading that wraps. ".repeat(16))
+                                            .wrap(),
+                                    );
+                                }
+                            });
+                        }
+                    });
+                    kit::card_row(ui, t, 2, |cells| {
+                        cells[0].label("Alert when");
+                        cells[1].label("Timing");
+                        cells[1].label("Cooldown");
+                    });
+                    kit::card_row(ui, t, 2, |cells| {
+                        cells[0].label("Last item");
+                    });
+                });
+            });
+            let cards: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    Shape::Rect(r) if r.fill == t.panel && r.stroke.color == t.line => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(visits, 2);
+            assert_eq!(cards.len(), 5);
+            for row in cards.as_chunks::<2>().0 {
+                assert_eq!(row[0].y_range(), row[1].y_range());
+                assert!(row[0].right() < row[1].left());
+            }
+            assert!(cards[0].height() > cards[2].height());
+            assert!(cards[0].bottom() < cards[2].top());
+            assert!(cards[2].bottom() < cards[4].top());
+            assert_eq!(cards[0].x_range(), cards[4].x_range());
+        }
     }
 }
