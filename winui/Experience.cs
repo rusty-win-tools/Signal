@@ -14,16 +14,22 @@ namespace RustyPreview;
 public sealed partial class MainWindow
 {
     private readonly TextBlock state = Label("Off"), selectionLabel = Wrap("No region selected.");
-    private readonly TextBlock reminder = Wrap(""), sampleLabel = Label(""), sampleDetail = Wrap("");
+    private readonly TextBlock reminder = Wrap(""), sampleLabel = Label(""), sampleDetail = Hint("");
+    private readonly TextBlock sampleNumber = RustyUi.Cell("", true, true), previewHint = Hint("");
+    private readonly StackPanel emptyPreview = new() { Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+    private readonly StackPanel sampleInfo = new() { Spacing = 5 };
+    private readonly Border recognized = new();
     private readonly TextBlock observation = Wrap(""), words = new() { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
     private readonly Button pick = new() { Content = "Pick region" };
     private readonly Button start = new() { Content = "Start watch", Style = StyleFor("AccentButtonStyle") };
     private readonly Button once = new() { Content = "Preview once" }, pause = new() { Content = "Pause watch" };
     private readonly Button backToWatch = new() { Content = "Back to watch" };
-    private readonly Button latestAlert = new() { HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
+    private readonly Button latestAlert = new() { HorizontalAlignment = HorizontalAlignment.Stretch,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
     private readonly Button copyWords = new() { Content = "Copy recognized text", Visibility = Visibility.Collapsed };
     private readonly Button forget = new() { Content = "Forget watch & readings…" };
-    private readonly CheckBox consent = new() { Content = Wrap("Allow local capture of this region for this session") };
+    private readonly CheckBox consent = new() { Content = Wrap("Allow local capture of this region for this session"),
+        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly ComboBox mode = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly NumberBox changed = Number("Changed area (%)", 0.1, 100, 3, 0.1);
     private readonly TextBox phrase = new() { Header = "Phrase to find", PlaceholderText = "e.g. Add to cart",
@@ -36,8 +42,8 @@ public sealed partial class MainWindow
     private readonly StackPanel colorPanel = new() { Spacing = 8 };
     private readonly ComboBox language = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly StackPanel languages = new() { Spacing = 6 };
-    private readonly TextBlock languageHelp = Wrap("");
-    private readonly TextBlock ruleHelp = Wrap("");
+    private readonly TextBlock languageHelp = Hint("");
+    private readonly TextBlock ruleHelp = Hint("");
     private readonly NumberBox interval = Number("Interval (s)", 1, 300, 2);
     private readonly NumberBox confirmations = Number("Confirmations", 1, 10, 2);
     private readonly NumberBox cooldown = Number("Cooldown (s)", 0, 3600, 15);
@@ -46,7 +52,7 @@ public sealed partial class MainWindow
     private readonly ContentControl ruleControls = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly ContentControl timingControls = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private readonly Image picture = new() { Stretch = Stretch.Fill };
-    private readonly Viewbox crop = new() { Stretch = Stretch.Uniform, MaxHeight = 185 };
+    private readonly Viewbox crop = new() { Stretch = Stretch.Uniform, MaxHeight = 280 };
     private readonly NumberBox pixelX = Number("Column", 1, 1, 1), pixelY = Number("Row", 1, 1, 1);
     private readonly Expander pixelChooser = new()
     {
@@ -63,30 +69,27 @@ public sealed partial class MainWindow
     private ulong selection;
 
     private static TextBlock Wrap(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Hint(string text)
+    {
+        var hint = Caption(text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        return hint;
+    }
+
     private static NumberBox Number(string header, double min, double max, double initial, double step = 1) => new()
     {
         Header = header, Minimum = min, Maximum = max, Value = initial, SmallChange = step,
-        SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact
+        SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact, HorizontalAlignment = HorizontalAlignment.Stretch
     };
-
-    private static Grid Pair(FrameworkElement first, FrameworkElement second)
-    {
-        var grid = new Grid { ColumnSpacing = 14 };
-        grid.ColumnDefinitions.Add(new());
-        grid.ColumnDefinitions.Add(new());
-        Grid.SetColumn(second, 1);
-        grid.Children.Add(first);
-        grid.Children.Add(second);
-        return grid;
-    }
 
     private void BuildPages()
     {
         BuildShortcutHelp();
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { state, backToWatch, once, start, pause } };
+        var header = RustyUi.Toolbar(new Border { MinHeight = 32, Child = state }, backToWatch, once, start, pause);
         ToolTipService.SetToolTip(pick, "Drag a rectangle on one display (Ctrl+R)");
         ToolTipService.SetToolTip(start, "Start an approved watch (Ctrl+Enter)");
         ToolTipService.SetToolTip(once, "Take a single sample, then restore Signal. No alerts.");
+        AutomationProperties.SetName(latestAlert, "View alert history");
         backToWatch.Click += (_, _) => GoTo(0);
         latestAlert.Click += (_, _) => GoTo(1);
         copyWords.Click += async (_, _) => await GuardAsync(() => CopyAsync(words.Text));
@@ -138,10 +141,24 @@ public sealed partial class MainWindow
     {
         var button = IconButton("\uE765", "Keyboard shortcuts (F1)");
         button.Margin = new(6);
-        button.Flyout = new Flyout { Content = new StackPanel { Spacing = 10, Children = {
-            Heading("Shortcuts"), Wrap("Ctrl+1–3   Switch pages\nCtrl+R   Pick region in Watch\nEsc   Cancel selection\nCtrl+Enter   Start approved watch\nCtrl+Alt+P   Pause anywhere when available\nCtrl+B   Toggle navigation\nCtrl+Alt+J   Worksets and guide") } } };
+        button.Flyout = new Flyout { Content = new ScrollViewer { Content = ShortcutGuide(), MaxHeight = 380 } };
         Navigation.PaneFooter = button;
         AddAccelerator(VirtualKey.F1, VirtualKeyModifiers.None, () => button.Flyout.ShowAt(button));
+    }
+
+    private static FrameworkElement ShortcutGuide()
+    {
+        var keys = new StackPanel { Spacing = 8, Children = { Heading("Keyboard shortcuts") } };
+        foreach (var (chord, description) in new[] {
+            ("Ctrl+1–3", "Switch pages"), ("Ctrl+R", "Pick a region in Watch"), ("Esc", "Cancel selection"),
+            ("Ctrl+Enter", "Start an approved watch"), ("Ctrl+Alt+P", "Pause from other apps when available"),
+            ("Ctrl+B", "Toggle navigation"), ("Ctrl+Alt+J", "Worksets and guide") })
+        {
+            var command = Wrap(description);
+            command.VerticalAlignment = VerticalAlignment.Center;
+            keys.Children.Add(RustyUi.Cells((RustyUi.Badge(chord), 1), (command, 2)));
+        }
+        return keys;
     }
 
     private Task ShowPage(int index)
@@ -153,11 +170,25 @@ public sealed partial class MainWindow
 
     private FrameworkElement WatchPage()
     {
+        selectionLabel.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         var region = Card(new StackPanel { Spacing = 10, Children = {
-            Row(Heading("Screen region"), new Border(), pick), selectionLabel,
-            Wrap("Drag on one display, 4 × 4 pixels to 16 MP. Esc or right-click cancels without changing the region. Picking reads no pixels."), consent,
-            Wrap("Only Preview and Start read pixels. Anything covering this fixed region can appear in the reading."),
-            reminder } });
+            Row(Heading("Screen region"), new Grid(), pick), selectionLabel,
+            Hint("Drag on one display, 4 × 4 pixels to 16 MP. Esc or right-click cancels without changing the region. Picking reads no pixels."),
+            consent, Hint("Only Preview and Start read pixels. Anything covering this fixed region can appear in the reading."), reminder } });
+        ruleControls.Content = Rules();
+        timingControls.Content = Card(new StackPanel { Spacing = 10, Children = {
+            Heading("Timing & alerts"), RustyUi.Tiles(new[] { interval, confirmations, cooldown }, 116, 3),
+            Hint("Checks wait for the interval after each reading. Confirm with consecutive matches and let the condition clear to rearm."),
+            RustyUi.Toolbar(minimize, sound) } });
+        var setup = new StackPanel { Spacing = 12, Children = { region, ruleControls } };
+        var readings = new StackPanel { Spacing = 12, Children = { ReadingPane(), latestAlert, timingControls } };
+        var page = new ScrollViewer { Content = RustyUi.Pair(setup, readings, 692, .92) };
+        page.SizeChanged += (_, e) => crop.MaxHeight = Math.Clamp(e.NewSize.Height * .42, 170, 340);
+        return page;
+    }
+
+    private FrameworkElement ReadingPane()
+    {
         crop.Child = picture;
         picture.Tapped += (_, e) =>
         {
@@ -168,21 +199,26 @@ public sealed partial class MainWindow
             SampleColor();
         };
         pixelChooser.Content = new StackPanel { Spacing = 8, Children = {
-            Wrap("Count from the top left of this preview, starting at 1."),
-            Pair(pixelX, pixelY), ActionButton("Use pixel color", () => { SampleColor(); return Task.CompletedTask; }) } };
+            Hint("Count from the top left of this preview, starting at 1."),
+            RustyUi.Tiles(new[] { pixelX, pixelY }, 104, 2),
+            ActionButton("Use pixel color", () => { SampleColor(); return Task.CompletedTask; }) } };
         AutomationProperties.SetName(picture, "Latest approved region. Click a pixel to pick its color when paused.");
-        words.ContextFlyout = CopyMenu("Copy recognized text", words);
+        AutomationProperties.SetName(waiting, "Waiting for a region reading");
+        previewHint.TextAlignment = TextAlignment.Center;
+        emptyPreview.Children.Add(new FontIcon { Glyph = "\uE7C8", FontSize = 24 });
+        emptyPreview.Children.Add(previewHint);
+        var preview = RustyUi.Inset(new Grid { MinHeight = 115, Children = { emptyPreview, crop } });
+        var text = new ScrollViewer { Content = words, MaxHeight = 152 };
+        AutomationProperties.SetName(text, "Recognized text");
+        words.ContextFlyout = CopyMenu("Copy recognized text", () => words.Text);
+        recognized.Child = RustyUi.Inset(new StackPanel { Spacing = 8, Children = { text, copyWords } });
         sampleLabel.TextWrapping = TextWrapping.Wrap;
         sampleLabel.TextTrimming = TextTrimming.None;
-        var reading = Card(new StackPanel { Spacing = 8, Children = { Heading("Latest reading"), waiting, crop, pixelChooser,
-            sampleLabel, sampleDetail, observation, new ScrollViewer { Content = words, MaxHeight = 120 }, copyWords } });
-        ruleControls.Content = Rules();
-        timingControls.Content = Card(new StackPanel { Spacing = 10, Children = {
-            Heading("Timing & alerts"), Pair(interval, confirmations), cooldown,
-            Wrap("Checks wait for the interval after each reading. Confirm with consecutive matches and let the condition clear to rearm."),
-            minimize, sound } });
-        return new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = {
-            Pair(region, reading), Pair(ruleControls, timingControls), latestAlert } } };
+        sampleInfo.Children.Add(sampleLabel);
+        sampleInfo.Children.Add(observation);
+        sampleInfo.Children.Add(sampleDetail);
+        return Card(new StackPanel { Spacing = 10, Children = {
+            Row(Heading("Latest reading"), new Grid(), sampleNumber), waiting, preview, pixelChooser, sampleInfo, recognized } });
     }
 
     private void SampleColor()
@@ -197,10 +233,10 @@ public sealed partial class MainWindow
         Notify($"Sampled #{bgra[2]:X2}{bgra[1]:X2}{bgra[0]:X2} from preview column {x + 1}, row {y + 1}.");
     }
 
-    private MenuFlyout CopyMenu(string label, TextBlock source)
+    private MenuFlyout CopyMenu(string label, Func<string> text)
     {
         var item = new MenuFlyoutItem { Text = label, Icon = new SymbolIcon(Symbol.Copy) };
-        item.Click += async (_, _) => await GuardAsync(() => CopyAsync(source.Text));
+        item.Click += async (_, _) => await GuardAsync(() => CopyAsync(text()));
         return new MenuFlyout { Items = { item } };
     }
 
@@ -231,13 +267,15 @@ public sealed partial class MainWindow
         picker.ColorChanged += (_, _) =>
         {
             var c = picker.Color;
-            swatch.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = {
-                new Border { CornerRadius = new(4), Width = 24, Height = 20, Background = new SolidColorBrush(c) },
-                new TextBlock { Text = $"Target color   #{c.R:X2}{c.G:X2}{c.B:X2}" } } };
+            string label = $"Target color   #{c.R:X2}{c.G:X2}{c.B:X2}";
+            swatch.Content = Row(new Border { CornerRadius = new(4), Width = 24, Height = 20, Background = new SolidColorBrush(c) },
+                Wrap(label), new FontIcon { Glyph = "\uE70D", FontSize = 12 });
+            AutomationProperties.SetName(swatch, label);
         };
-        swatch.Flyout = new Flyout { Content = picker };
+        swatch.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        swatch.Flyout = new Flyout { Content = new ScrollViewer { Content = picker, MaxHeight = 420 } };
         colorPanel.Children.Add(swatch);
-        colorPanel.Children.Add(Pair(tolerance, coverage));
+        colorPanel.Children.Add(RustyUi.Tiles(new[] { tolerance, coverage }, 126, 2));
         language.Items.Add("Windows default");
         AutomationProperties.SetName(language, "Offline OCR language");
         languages.Children.Add(Label("Offline OCR"));
@@ -263,7 +301,8 @@ public sealed partial class MainWindow
             foreach (var tag in tags.EnumerateArray()) language.Items.Add(tag.GetString() ?? "");
             language.SelectedIndex = old == null ? 0 : Math.Max(0, language.Items.IndexOf(old));
             hasLanguages = language.Items.Count > 1;
-            languageHelp.Text = $"{tags.GetArrayLength()} available offline. Check the preview for misread text.";
+            languageHelp.Text = hasLanguages ? $"{tags.GetArrayLength()} available offline. Check the preview for misread text."
+                : "No offline OCR languages found. Install OCR in Windows language options, then refresh.";
         }
         catch (PreviewException e) when (!e.Disconnected)
         {
@@ -296,15 +335,31 @@ public sealed partial class MainWindow
     private FrameworkElement PrivacyPage()
     {
         var details = Card(new StackPanel { Spacing = 12, Children = {
-            Heading("Your desktop stays on this device"),
+            Heading("What Signal reads"),
             Wrap("The rectangle stays fixed. Moving a target does not move your selection. Covered or protected content may appear blank. Signal suspends reading when its own window overlaps the region."),
             Wrap("Only an approved preview or watch reads pixels. OCR uses installed Windows languages. Pausing keeps the last reading in memory. Resume starts with a fresh baseline."),
+            Heading("Storage and notifications"),
             Wrap("Alerts request generic Windows notifications, not screenshots or recognized text. Windows may suppress or retain notifications. Only text you choose to copy goes to the clipboard."),
-            Wrap("No upload, saved watch, automatic restart or background service. Closing Signal stops sampling."),
-            forget } });
-        var keys = Card(new StackPanel { Spacing = 8, Children = {
-            Heading("Keyboard"), Wrap("Ctrl+R   Pick a region in Watch\nEsc   Cancel selection\nCtrl+Enter   Start an approved watch\nCtrl+Alt+P   Pause from other apps when available\nCtrl+B   Toggle the navigation pane") } });
-        return new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = { details, keys } } };
+            Wrap("No upload, saved watch, automatic restart or background service. Closing Signal stops sampling.") } });
+        var clear = Card(new StackPanel { Spacing = 8, Children = {
+            Heading("Clear this session"),
+            Hint("Forget pauses a running watch, then asks before removing the region, consent, rule, reading and alerts."), forget } });
+        var controls = new StackPanel { Spacing = 12, Children = { Card(ShortcutGuide()), clear } };
+        details.VerticalAlignment = VerticalAlignment.Top;
+        return new ScrollViewer { Content = RustyUi.Pair(details, controls, 710, 1.14) };
+    }
+
+    private string PreviewPrompt()
+    {
+        if (stopping) return "Stopping capture…";
+        if (covered) return "Move Signal away from the selected region.";
+        if (active) return "Waiting for the first reading…";
+        if (!selected) return "Pick a screen region to begin.";
+        if (!allowed) return "Review the selected rectangle and allow local capture to preview it.";
+        if (NeedsOcr && loadingLanguages) return "Checking installed OCR languages…";
+        if (NeedsOcr && !hasLanguages) return "An offline OCR language is required for this rule.";
+        if (mode.SelectedIndex == 2 && string.IsNullOrWhiteSpace(phrase.Text)) return "Enter a phrase to find.";
+        return "Choose Preview once to check the crop. Signal minimizes briefly and won’t alert.";
     }
 
     private void Refresh()
@@ -329,6 +384,9 @@ public sealed partial class MainWindow
             hotkey ? "Watching  ·  Ctrl+Alt+P to pause" : "Watching  ·  Use taskbar to pause") : paused ? "Paused" : "Off";
         Title = $"Rusty Signal  ·  {state.Text}";
         waiting.Visibility = ShowIf(busy || active && picture.Source == null);
+        emptyPreview.Visibility = ShowIf(picture.Source == null);
+        sampleInfo.Visibility = ShowIf(picture.Source != null);
+        if (picture.Source == null) previewHint.Text = PreviewPrompt();
         reminder.Text = !active ? "" : covered ? "Capture suspended. Move Signal or minimize it." :
             previewing ? "Reading once without alerting…" : hotkey ? "Ctrl+Alt+P pauses from any app." :
             "Ctrl+Alt+P unavailable. Use the taskbar to reopen Signal and pause.";
@@ -431,11 +489,17 @@ public sealed partial class MainWindow
         minimize.IsChecked = sound.IsChecked = true;
         consent.IsChecked = false;
         ClearPreview();
+        ClearHistory();
+        Refresh();
+    }
+
+    private void ClearHistory()
+    {
         latestAlert.Content = null;
         latestAlert.Visibility = Visibility.Collapsed;
         history.Children.Clear();
-        history.Children.Add(Card(Wrap("No alerts this session. Alerts stay here until you forget the watch or close Signal.")));
-        Refresh();
+        history.Children.Add(RustyUi.Empty("\uE7F4", "No alerts this session",
+            "Start a watch to receive alerts. They stay in memory until you forget the watch or close Signal."));
     }
 
     private void ClearPreview()
@@ -446,10 +510,9 @@ public sealed partial class MainWindow
         pixelChooser.Visibility = Visibility.Collapsed;
         pixelX.Value = pixelY.Value = 1;
         pixelX.Maximum = pixelY.Maximum = 1;
-        sampleLabel.Text = "No sample";
-        sampleDetail.Text = "Preview once to check the crop. Signal minimizes briefly.";
+        sampleLabel.Text = sampleDetail.Text = sampleNumber.Text = "";
         words.Text = observation.Text = "";
-        copyWords.Visibility = Visibility.Collapsed;
+        recognized.Visibility = copyWords.Visibility = Visibility.Collapsed;
     }
 
     private void Apply(JsonElement data)
@@ -496,35 +559,56 @@ public sealed partial class MainWindow
         pixelChooser.Header = $"Sample by pixel  ·  {width} × {height} preview";
         crop.Visibility = Visibility.Visible;
         sampleLabel.Text = sample.GetProperty("value").GetString();
-        sampleDetail.Text = $"{sample.GetProperty("clock")}   ·   #{sample.GetProperty("count")}   {sample.GetProperty("language")}";
+        sampleNumber.Text = $"#{sample.GetProperty("count").GetUInt64():N0}";
+        sampleDetail.Text = sample.GetProperty("clock").ToString();
+        if (sample.GetProperty("language").GetString() is { Length: > 0 } tag) sampleDetail.Text += $"  ·  OCR: {tag}";
         observation.Text = sample.GetProperty("status").GetString();
         words.Text = sample.GetProperty("text").GetString();
-        copyWords.Visibility = ShowIf(!string.IsNullOrWhiteSpace(words.Text));
+        recognized.Visibility = copyWords.Visibility = ShowIf(!string.IsNullOrWhiteSpace(words.Text));
+    }
+
+    private static Grid AlertLine(FrameworkElement clock, FrameworkElement summary, FrameworkElement detail, Button? copy = null)
+    {
+        var fields = RustyUi.Cells((clock, .8), (summary, 1.25), (detail, 2.2));
+        return Row(new Grid(), fields, copy is null ? new Grid { Width = 34 } : copy);
     }
 
     private void ShowAlerts(JsonElement alerts)
     {
+        if (alerts.GetArrayLength() == 0) { ClearHistory(); return; }
         history.Children.Clear();
-        history.Children.Add(Caption("Newest first  ·  Up to 50 alerts held in memory. Right-click an alert to copy it."));
+        history.Children.Add(Hint($"Newest first  ·  {alerts.GetArrayLength()} of 50 alerts held in memory. Right-click an alert to copy it."));
+        var header = RustyUi.Inset(AlertLine(RustyUi.Cell("Time", true, true), Caption("Alert"), Caption("Reading")));
+        header.Padding = new(8, 5, 8, 5);
+        history.Children.Add(header);
         foreach (var alert in alerts.EnumerateArray())
         {
-            var line = Wrap($"{alert.GetProperty("clock")}   ·   {alert.GetProperty("summary")}\n{alert.GetProperty("detail")}");
-            line.IsTextSelectionEnabled = true;
-            line.ContextFlyout = CopyMenu("Copy alert", line);
-            var copy = IconButton("\uE8C8", "Copy alert");
-            copy.Click += async (_, _) => await GuardAsync(() => CopyAsync(line.Text));
-            var item = new StackPanel { Spacing = 8, Children = { Row(new FontIcon { Glyph = "\uE7F4" }, line, copy) } };
+            var time = RustyUi.Cell(alert.GetProperty("clock").ToString(), true);
+            var summary = Wrap(alert.GetProperty("summary").ToString());
+            var detail = Wrap(alert.GetProperty("detail").ToString());
+            var text = $"{time.Text}   ·   {summary.Text}\n{detail.Text}";
+            var menu = CopyMenu("Copy alert", () => text);
+            foreach (var field in new[] { time, summary, detail })
+            {
+                field.IsTextSelectionEnabled = true;
+                field.VerticalAlignment = VerticalAlignment.Center;
+                field.ContextFlyout = menu;
+            }
+            var copy = IconButton("\uE8C8", $"Copy alert at {time.Text}");
+            copy.Click += async (_, _) => await GuardAsync(() => CopyAsync(text));
+            var info = new StackPanel { Spacing = 4, Children = { detail }, VerticalAlignment = VerticalAlignment.Center };
             if (!alert.GetProperty("notified").GetBoolean())
-                item.Children.Add(Caption("Windows could not show a notification. Check notification settings."));
-            history.Children.Add(Card(item));
+                info.Children.Add(Hint("Windows could not show a notification. Check notification settings."));
+            var row = AlertLine(time, summary, info, copy);
+            row.Margin = new(8, 0, 8, 0);
+            row.ContextFlyout = menu;
+            history.Children.Add(row);
         }
-        if (alerts.GetArrayLength() > 0)
-        {
-            var first = alerts[0];
-            latestAlert.Content = Wrap($"{first.GetProperty("summary")}   ·   {first.GetProperty("clock")}   ·   View alert history");
-            latestAlert.Visibility = Visibility.Visible;
-            Notify(first.GetProperty("summary").GetString() ?? "New alert.");
-        }
+        var first = alerts[0];
+        latestAlert.Content = Row(new FontIcon { Glyph = "\uE7F4", FontSize = 16 },
+            Wrap($"{first.GetProperty("summary")}  ·  {first.GetProperty("clock")}"), Caption("View alerts"));
+        latestAlert.Visibility = Visibility.Visible;
+        Notify(first.GetProperty("summary").GetString() ?? "New alert.");
     }
 
     partial void OnPreviewClosed()
