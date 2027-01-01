@@ -50,8 +50,15 @@ Signal requests a Windows notification, flashes the taskbar and optionally plays
 
 - The rectangle is fixed in physical screen coordinates, not tied to a window. Moving, covering or scrolling the target changes what is read. Signal suspends checks if its own window overlaps the region; minimize or move it. Use a fresh region after display changes. Protected or locked content may be unavailable or black.
 - Choosing another region requires new consent. Unchecking consent while paused discards the preview. **Privacy → Forget watch & readings** stops the watch and, after confirmation, removes the rule, region, consent, preview and alert history. Closing the app stops capture. No automatic restart.
-- Pixels and recognized text are processed in memory. Only appearance settings and an app lock are stored by Signal. Windows may retain generic rule notifications, and content you explicitly copy goes to the Windows clipboard.
+- Pixels and recognized text are processed in memory. Appearance settings, optional update settings and an app lock are stored by Signal. Windows may retain generic rule notifications, and content you explicitly copy goes to the Windows clipboard.
 - Image and color rules need no OCR. Text, price and completion use offline **Windows.Media.Ocr**. If unavailable, install OCR for your language in **Settings → Time & language → Language options**, then restart. OCR can misread text, especially small or low-contrast labels. This is a visual aid, not a guarantee of availability or a safety-critical alarm.
+
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
 
 ## Worksets and offline guide
 
